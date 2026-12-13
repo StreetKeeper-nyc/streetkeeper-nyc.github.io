@@ -1,0 +1,53 @@
+name: Publish StreetKeeper
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha256:
+        description: SHA-256 of the approved streetkeeper-site.tar.gz release asset
+        required: true
+        type: string
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the site archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_SHA256: ${{ inputs.sha256 }}
+        run: |
+          [[ "$SITE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          archive="$RUNNER_TEMP/streetkeeper-site.tar.gz"
+          gh release download "site-$SITE_SHA256" --repo "$GITHUB_REPOSITORY" \
+            --pattern streetkeeper-site.tar.gz --output "$archive"
+          printf '%s  %s\n' "$SITE_SHA256" "$archive" | sha256sum --check
+          mkdir site
+          tar -xzf "$archive" --directory site --no-same-owner --no-same-permissions
+          test -f site/index.html
+          test -f site/reference/manifest.json
+          test -z "$(find site ! -type d ! -type f -print -quit)"
+          test -z "$(find site -type f -links +1 -print -quit)"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: stage
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
